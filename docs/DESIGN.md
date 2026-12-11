@@ -43,6 +43,13 @@ tow_intake
 - 梯度累积器绑定当前 `rule_version`。一旦下游收到新规则版本的微批统计，自动清零未提交的旧版累积梯度并重置待更新权重基线，记录换版重置计数；单步更新支持 L2 梯度范数裁剪。
 - 持久化层采用 SQLite WAL 日志模式与 `BEGIN IMMEDIATE` 原子事务：按 `batch_key` 与负载哈希实现幂等回放与冲突识别；按产线 `lock_version` 执行乐观锁并发校验；迟到分片撤回在同一事务内将分片置为已撤回并基于父检查点生成新的恢复版本快照。
 
+### 3.6 分批上报的整批口径聚合 (`pipeline` & `fiber_vault`)
+- **逻辑批次**：同一 `batch_id` 的多次上报（`batch_key` 各不同）在 `batch_samples` 中以 `sample_id` 去重累计原始样本，系统每次对**累计样本集**在规范总序下重放 `intake → norm → gate → reduce → ridge`，因此分批上报的权重、中心矩摘要与残差和整批上报逐位一致。
+- **中断续跑**：累计样本、已落盘检查点、每份报告原始响应均在同一 WAL 事务内落盘。进程重启后仅凭库内状态即可继续，无需重发已收丝束。
+- **幂等重试**：`shard_reports` 缓存每份报告的原响应与负载哈希。同键同载荷重试直接返回原结果（不重复计入样本、不递增版本）；同键异载荷抛 `idempotency_conflict`。
+- **换标定不丢样本**：中途激活新规则时，旧样本保留并在新规则下重新归一化，班组仍获得同口径整批权重与残差（`batch.rule_version_reset=true`）。
+- **检查点自决策**：`CheckpointPolicy` 依据首报/完成、`max_pending_samples`、`max_interval_ms` 与权重漂移阈值决定是否落盘；`min_pending_samples` 抑制小增量抖动。返回的权重/残差不受是否落盘影响，`commit_receipt.checkpoint_written` 明确区分。
+
 ## 4. 二期演进路线图
 
 当前版本完整交付上述核心功能与验证套件。后续迭代可在现有契约基础上平滑扩展：

@@ -1,4 +1,6 @@
 from .contracts import (
+    BatchState,
+    CheckpointPolicy,
     CheckpointRecord,
     CommitReceipt,
     IdempotencyConflictError,
@@ -6,10 +8,13 @@ from .contracts import (
     RetractReceipt,
     RetractionNotFoundError,
     RuleVersionRecord,
+    ShardReportRecord,
 )
 from .service import FiberVaultService
 
 __all__ = [
+    "BatchState",
+    "CheckpointPolicy",
     "CheckpointRecord",
     "CommitReceipt",
     "FiberVaultService",
@@ -18,4 +23,5 @@ __all__ = [
     "RetractReceipt",
     "RetractionNotFoundError",
     "RuleVersionRecord",
+    "ShardReportRecord",
 ]

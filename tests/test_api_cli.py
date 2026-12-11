@@ -104,6 +104,56 @@ class TestApiAndCli(unittest.TestCase):
         st_nf, _ = self.app.dispatch("GET", "/api/v1/unknown")
         self.assertEqual(st_nf, 404)
 
+    def test_routes_expose_batch_status_endpoint(self) -> None:
+        status, body = self.app.dispatch("GET", "/routes")
+        self.assertEqual(status, 200)
+        paths = {route["path"] for route in body["routes"]}
+        self.assertIn("/api/v1/tow/batches", paths)
+
+    def test_split_reports_over_http_match_whole_batch(self) -> None:
+        samples = [s.to_dict() for s in generate_synthetic_tow_samples(count=30, seed=808)]
+        last = None
+        for idx in range(3):
+            req = json.dumps({
+                "batch_key": f"http-rep-{idx}",
+                "batch_id": "http-batch",
+                "line_id": "line-http",
+                "samples": samples[idx * 10 : (idx + 1) * 10],
+                "expected_total_samples": 30,
+                "expected_shard_count": 3,
+            }).encode("utf-8")
+            status, last = self.app.dispatch("POST", "/api/v1/tow/align", req)
+            self.assertEqual(status, 200)
+        assert last is not None
+        self.assertTrue(last["batch"]["is_final"])
+        self.assertEqual(last["batch"]["total_samples"], 30)
+
+        whole_req = json.dumps({
+            "batch_key": "http-whole", "batch_id": "http-whole",
+            "line_id": "line-http-whole", "samples": samples,
+        }).encode("utf-8")
+        st_w, whole = self.app.dispatch("POST", "/api/v1/tow/align", whole_req)
+        self.assertEqual(st_w, 200)
+        self.assertEqual(last["weights"], whole["weights"])
+        self.assertEqual(last["residual_audit"], whole["residual_audit"])
+
+        # Retry of the first report is a replay and does not advance the batch
+        retry = json.dumps({
+            "batch_key": "http-rep-0", "batch_id": "http-batch", "line_id": "line-http",
+            "samples": samples[0:10], "expected_total_samples": 30, "expected_shard_count": 3,
+        }).encode("utf-8")
+        st_r, body_r = self.app.dispatch("POST", "/api/v1/tow/align", retry)
+        self.assertEqual(st_r, 200)
+        self.assertTrue(body_r["commit_receipt"]["replayed"])
+
+        st_b, body_b = self.app.dispatch("GET", "/api/v1/tow/batches?batch_id=http-batch")
+        self.assertEqual(st_b, 200)
+        self.assertEqual(body_b["total_samples"], 30)
+        self.assertEqual(body_b["pending_samples"], 0)
+
+        st_missing, _ = self.app.dispatch("GET", "/api/v1/tow/batches?batch_id=absent")
+        self.assertEqual(st_missing, 404)
+
     def test_ephemeral_port_http_server_smoke(self) -> None:
         server = build_http_server("127.0.0.1", 0, self.pipeline)
         port = server.server_address[1]

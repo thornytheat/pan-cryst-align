@@ -37,8 +37,12 @@ PYTHONPATH=src python3 -m pan_cryst_align serve --host 127.0.0.1 --port 8080 --d
 - `cyclize_reduce`：多牵伸槽分片确定性归约，基于规范排序与锚点平移高精度 `Decimal(prec=50)` 中心矩合并，确保单条、微批、合批、乱序、分片五种拓扑严格等价。
 - `spinneret_gate`：蒸汽牵伸物理上下界拦截、基于稳健中位绝对偏差的离群喷丝头降权隔离，以及高取向高牵伸长尾工况权重保留裁决。
 - `stretch_accum`：规则版本锁定的微批梯度累积、换版自动清零隔离、L2 梯度范数裁剪，以及带 Ridge 正则的结晶度闭式回归求解。
-- `fiber_vault`：SQLite WAL 事务持久层，管理规则版本表、丝束检查点快照、幂等提交回执、乐观锁版本号与迟到分片原子撤回回滚。
+- `fiber_vault`：SQLite WAL 事务持久层，管理规则版本表、丝束检查点快照、幂等提交回执、乐观锁版本号、迟到分片原子撤回回滚，以及按 `batch_id` 累计的分批上报样本与原始回执。
 - `cryst_parity`：批前/批后结晶度残差对账、五态等价对拍校验与线性扩展吞吐/P95/内存基准。
+
+### 分批上报（`batch_id`）与检查点自决策
+
+同一逻辑批次可拆成多次上报，每次携带相同 `batch_id`、唯一的 `batch_key`，可选 `expected_total_samples` / `expected_shard_count` / `final`。系统对累计样本集在规范总序下重放，返回**整批口径**的权重与残差；进程重启后从库内状态续跑；同键重试返回原结果且不重复计入。`config/tow_defaults.json` 的 `checkpoint_policy` 决定何时落检查点（首报/完成、样本阈值、时间阈值、权重漂移），未到阈值时仍返回同口径结果并以 `commit_receipt.checkpoint_written=false`、`pending_samples>0` 标识。
 
 ## HTTP API 与配置文件
 
@@ -49,6 +53,7 @@ PYTHONPATH=src python3 -m pan_cryst_align serve --host 127.0.0.1 --port 8080 --d
 | `GET` | `/healthz` | 探活检查，返回服务状态、SQLite 日志模式与当前激活规则版本 |
 | `GET` | `/routes` | 返回全部可用路由清单 |
 | `POST` | `/api/v1/tow/align` | 接收丝束微批采样数据，执行归一化、门控、分片归约、回归校准与事务提交 |
+| `GET` | `/api/v1/tow/batches` | 按 `batch_id` 查询逻辑批次累计状态（样本、待落盘、检查点、最近权重/残差） |
 | `GET` | `/api/v1/tow/checkpoints` | 按产线 `line_id` 查询历史与当前有效检查点列表 |
 | `POST` | `/api/v1/tow/retract` | 按 `retract_key` 与 `shard_id` 撤回迟到分片并原子回滚检查点 |
 | `POST` | `/api/v1/tow/rules` | 注册或切换版本化蒸汽归一化规则 |

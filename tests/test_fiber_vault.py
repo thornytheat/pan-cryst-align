@@ -136,6 +136,57 @@ class TestFiberVaultService(unittest.TestCase):
         with self.assertRaises(OptimisticLockError):
             self.vault.retract_shard("ret-stale", "sh-b1", expected_lock_version=99)
 
+    def test_apply_report_accumulates_samples_idempotently(self) -> None:
+        payload = {"batch_key": "r-1", "line_id": "line-C", "weights": {}, "residual_audit": {}, "batch": {}}
+        resp, receipt, replayed = self.vault.apply_report(
+            batch_id="batch-C", report_key="r-1", batch_key="r-1", line_id="line-C",
+            rule_version="steam-v1", payload_hash="h1",
+            samples=[{"sample_id": f"s{i}"} for i in range(3)],
+            shard_ids=("r-1-sh-0000",), weights=_weights("steam-v1", 50.0, "d-C1"),
+            active_count=3, commit=True, response_payload=payload,
+        )
+        self.assertFalse(replayed)
+        self.assertEqual(resp["commit_receipt"]["lock_version"], 1)
+        self.assertEqual(self.vault.batch_sample_count("batch-C"), 3)
+
+        # Retry returns the original cached response and does not re-add samples
+        retry_payload, retry_receipt, replayed2 = self.vault.apply_report(
+            batch_id="batch-C", report_key="r-1", batch_key="r-1", line_id="line-C",
+            rule_version="steam-v1", payload_hash="h1",
+            samples=[{"sample_id": f"s{i}"} for i in range(3)],
+            shard_ids=("r-1-sh-0000",), weights=_weights("steam-v1", 50.0, "d-C1"),
+            active_count=3, commit=True, response_payload=payload,
+        )
+        self.assertTrue(replayed2)
+        self.assertEqual(retry_receipt.lock_version, 1)
+        self.assertEqual(self.vault.batch_sample_count("batch-C"), 3)
+
+        # Altered payload for the same report key is a conflict
+        with self.assertRaises(IdempotencyConflictError):
+            self.vault.apply_report(
+                batch_id="batch-C", report_key="r-1", batch_key="r-1", line_id="line-C",
+                rule_version="steam-v1", payload_hash="different",
+                samples=[], shard_ids=(), weights=_weights("steam-v1", 50.0, "d-C1"),
+                active_count=0, commit=False, response_payload=payload,
+            )
+
+    def test_deferred_commit_reports_pending_samples(self) -> None:
+        payload = {"batch": {}}
+        _, receipt, _ = self.vault.apply_report(
+            batch_id="batch-D", report_key="r-1", batch_key="r-1", line_id="line-D",
+            rule_version="steam-v1", payload_hash="h1",
+            samples=[{"sample_id": f"s{i}"} for i in range(4)],
+            shard_ids=("r-1-sh-0000",), weights=_weights("steam-v1", 50.0, "d-D1"),
+            active_count=4, commit=False, response_payload=payload,
+        )
+        self.assertFalse(receipt.checkpoint_written)
+        self.assertEqual(receipt.pending_samples, 4)
+        self.assertIsNone(self.vault.get_active_checkpoint("line-D"))
+        state = self.vault.get_batch_state("batch-D")
+        self.assertIsNotNone(state)
+        self.assertEqual(state.total_samples, 4)
+        self.assertEqual(state.committed_samples, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

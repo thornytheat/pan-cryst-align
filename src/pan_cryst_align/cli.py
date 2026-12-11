@@ -19,26 +19,40 @@ def run_demo(db_path: str = ":memory:", count: int = 48) -> dict[str, object]:
     pipeline = PanCrystPipeline(db_path=db_path)
     try:
         samples = generate_synthetic_tow_samples(count=count, seed=202611)
-        outcome = pipeline.align_samples(
-            samples=samples,
-            batch_key="demo-batch-001",
-            line_id="line-A",
-            batch_size=12,
+        half = max(1, count // 2)
+        first = pipeline.align_samples(
+            samples[:half], "demo-batch-001-a", "line-A", batch_id="demo-batch-001",
+            expected_total_samples=count, expected_shard_count=2,
         )
-        parity = pipeline.parity.verify_five_mode_parity(
+        outcome = pipeline.align_samples(
+            samples[half:], "demo-batch-001-b", "line-A", batch_id="demo-batch-001",
+            expected_total_samples=count, expected_shard_count=2,
+        )
+        whole = pipeline.parity.verify_five_mode_parity(
             samples=samples,
             spec=pipeline.active_rule_spec(),
             micro_batch_size=12,
             shard_count=4,
         )
+        first_full = pipeline.align_samples(
+            samples, "demo-batch-001-whole", "line-whole", batch_id="demo-batch-001-whole",
+        )
         return {
             "command": "demo",
             "alignment": outcome.to_dict(),
+            "split_report": {
+                "first_report": first.to_dict(),
+                "final_matches_whole": (
+                    outcome.weights.intercept == first_full.weights.intercept
+                    and outcome.weights.coefficients == first_full.weights.coefficients
+                    and outcome.residual_audit == first_full.residual_audit
+                ),
+            },
             "five_mode_parity": {
-                "all_equivalent": parity.all_equivalent,
-                "max_weight_diff": parity.max_weight_diff,
-                "max_moment_diff": parity.max_moment_diff,
-                "digests_identical": parity.digests_identical,
+                "all_equivalent": whole.all_equivalent,
+                "max_weight_diff": whole.max_weight_diff,
+                "max_moment_diff": whole.max_moment_diff,
+                "digests_identical": whole.digests_identical,
             },
         }
     finally:

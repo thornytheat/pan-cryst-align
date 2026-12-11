@@ -20,6 +20,7 @@ ROUTES_CATALOG: tuple[dict[str, str], ...] = (
     {"method": "GET", "path": "/routes", "summary": "List available PAN tow alignment endpoints"},
     {"method": "POST", "path": "/api/v1/tow/align", "summary": "Ingest, normalize, gate, reduce, and commit tow batch"},
     {"method": "GET", "path": "/api/v1/tow/checkpoints", "summary": "List persisted tow calibration checkpoints"},
+    {"method": "GET", "path": "/api/v1/tow/batches", "summary": "Inspect durable status of one logical reporting batch"},
     {"method": "POST", "path": "/api/v1/tow/retract", "summary": "Retract a late shard and roll back checkpoint atomically"},
     {"method": "POST", "path": "/api/v1/tow/rules", "summary": "Register or activate a versioned steam normalization rule"},
 )
@@ -68,6 +69,15 @@ class TowApiApplication:
                     "count": len(ckpts),
                     "checkpoints": [c.to_dict() for c in ckpts],
                 }
+
+            if verb == "GET" and path == "/api/v1/tow/batches":
+                batch_id = query.get("batch_id", [None])[0]
+                if not batch_id:
+                    return HTTPStatus.BAD_REQUEST, {"error": "batch_id is required"}
+                state = self._pipeline.get_batch_state(batch_id)
+                if state is None:
+                    return HTTPStatus.NOT_FOUND, {"error": f"No batch '{batch_id}'", "code": "batch_not_found"}
+                return HTTPStatus.OK, state.to_dict()
 
             if verb == "POST":
                 payload = self._decode_json_body(body_bytes)

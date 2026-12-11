@@ -15,5 +15,12 @@
   "accum_steps": 4,
   "default_micro_batch_size": 16,
   "window_duration_ms": 3600000,
-  "parity_tolerance": 1e-9
+  "parity_tolerance": 1e-9,
+  "checkpoint_policy": {
+    "mode": "adaptive",
+    "max_pending_samples": 512,
+    "max_interval_ms": 60000,
+    "min_pending_samples": 128,
+    "drift_tolerance": 0.0001
+  }
 }
